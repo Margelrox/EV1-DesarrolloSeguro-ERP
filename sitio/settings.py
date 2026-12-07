@@ -85,6 +85,9 @@ INSTALLED_APPS = [
     'inicio',
     'users',
     'inventario',
+    'api',
+    'rest_framework',
+    'rest_framework.authtoken',
 ]
 
 AUTH_USER_MODEL = 'users.User'
@@ -179,6 +182,29 @@ AUTH_PASSWORD_VALIDATORS = [
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
     },
 ]
+
+
+# REST framework (EV4, Etapa 2): API de inventario para consumo externo.
+# Autenticación por token (clientes externos/móviles) o sesión (navegador);
+# permiso por defecto: autenticado (cada vista afina con el RBAC del módulo).
+# Throttling anti-fuerza-bruta y paginación con tamaño fijo en las vistas.
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.TokenAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '60/hour',
+        'user': '600/hour',
+    },
+}
 
 
 # Internationalization
