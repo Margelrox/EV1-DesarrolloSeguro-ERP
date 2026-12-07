@@ -72,8 +72,9 @@ Se dispara en `push` a `main` (solo código ya fusionado con gate verde).
 2. Llama al deploy hook de Render (POST) y valida la respuesta HTTP: si no es
    2xx, el job falla con `::error::`. Render vuelve a construir y desplegar el
    web service (build `pip install -r requirements.txt && python manage.py collectstatic
-   --noinput`, arranque `gunicorn sitio.wsgi:application`, post-deploy
-   `python manage.py migrate`).
+   --noinput && python manage.py migrate`, arranque `gunicorn sitio.wsgi:application`;
+   en el plan Free de Render no hay comando pre-deploy, por eso `migrate` —idempotente—
+   viaja en el build command).
 3. La verificación del resultado se hace en el dashboard de Render (estado del
    deploy y logs de build) y probando la URL pública del sitio.
 

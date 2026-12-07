@@ -70,8 +70,9 @@ MEDIUM/HIGH bloquea la fusión a `main`.
 
 1. Base de datos PostgreSQL gratuita (`erp-inventario-db`, región Oregon).
 2. Web service gratuito: build `pip install -r requirements.txt && python manage.py
-   collectstatic --noinput`, arranque `gunicorn sitio.wsgi:application`, post-deploy
-   `python manage.py migrate`.
+   collectstatic --noinput && python manage.py migrate`, arranque
+   `gunicorn sitio.wsgi:application`. En el plan Free de Render no existe comando
+   pre-deploy: `migrate` (idempotente) va dentro del build command.
 3. Variables de entorno en el dashboard de Render (nombres, sin valores en el repo):
    `DJANGO_SECRET_KEY` (nueva, generada para el entorno), `DATABASE_URL` (internal
    database URL de Render), `DJANGO_DEBUG=False`, `DJANGO_ALLOWED_HOSTS` (dominio del
