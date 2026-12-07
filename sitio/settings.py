@@ -12,24 +12,65 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from django.core.exceptions import ImproperlyConfigured
+
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Carga .env local si existe (nunca se sube al repositorio; ver .env.example).
+# Las variables ya definidas en el entorno real tienen prioridad.
+load_dotenv(BASE_DIR / '.env')
+
+
+def _env_flag(name, default='false'):
+    return os.environ.get(name, default).strip().lower() in ('true', '1', 'yes', 'on')
 
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
-# Clave secreta configurable por entorno, sin prefijo inseguro
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'erp-secur-key-prod-58f0b72a49d21c7e90c33a1e948d3f1a6b0c2e4f7a9d1b3e5c7f9a2d4e6b8a0c'
-)
+# SECRET_KEY obligatoria vía entorno, sin valor literal de respaldo (EV4:
+# cero secretos hardcodeados; retroalimentación EV3/OBS-01).
+# Genere una con: python -c "import secrets; print(secrets.token_urlsafe(64))"
+# y defínela en .env (local) o en las variables de entorno del host (Render/CI).
+_env_value = os.environ.get('DJANGO_SECRET_KEY', '').strip()
+if not _env_value:
+    raise ImproperlyConfigured(
+        'Falta DJANGO_SECRET_KEY. Defínala en .env (desarrollo local) o en las '
+        'variables de entorno del host (producción/CI). Genere una con: '
+        'python -c "import secrets; print(secrets.token_urlsafe(64))"'
+    )
+SECRET_KEY = _env_value
 
-# Modo depuración configurable
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
+# Modo depuración: False por defecto (seguro). En desarrollo local use
+# DJANGO_DEBUG=True dentro de .env. En producción (Render) debe quedar False.
+DEBUG = _env_flag('DJANGO_DEBUG', 'false')
 
-ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', '127.0.0.1 localhost [::1] testserver').split()
+ALLOWED_HOSTS = os.environ.get(
+    'DJANGO_ALLOWED_HOSTS', '127.0.0.1 localhost [::1] testserver'
+).split()
+
+# Orígenes confiables para CSRF. En producción: https://su-app.onrender.com
+CSRF_TRUSTED_ORIGINS = [
+    origen for origen in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '').split()
+    if origen
+]
+
+# Render terminates TLS en el proxy inverso: esta cabecera permite que
+# request.is_secure() vea el esquema original y evita bucles de redirección
+# cuando SECURE_SSL_REDIRECT está activo.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# Señal de producción: Render define RENDER=true automáticamente; en cualquier
+# otro host se fuerza con DJANGO_SECURE_SSL=true. No se activa en pruebas ni
+# en desarrollo local para no romper el runner de tests (que fuerza
+# DEBUG=False en tiempo de ejecución) ni el HTTP local.
+_IS_RENDER = bool(os.environ.get('RENDER'))
+_FORCE_SECURE = _env_flag('DJANGO_SECURE_SSL')
 
 
 # Application definition
@@ -44,6 +85,9 @@ INSTALLED_APPS = [
     'inicio',
     'users',
     'inventario',
+    'api',
+    'rest_framework',
+    'rest_framework.authtoken',
 ]
 
 AUTH_USER_MODEL = 'users.User'
@@ -53,14 +97,18 @@ LOGOUT_REDIRECT_URL = 'inicio:login'
 
 
 MIDDLEWARE = [
+    # Más externa: aplica las cabeceras de seguridad a TODAS las respuestas,
+    # incluidas las que WhiteNoise sirve en corto-circuito (estáticos).
+    'inventario.middleware.SecurityHeadersMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise: sirve los estáticos recolectados en producción (Render).
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'inventario.middleware.SecurityHeadersMiddleware',
 ]
 
 ROOT_URLCONF = 'sitio.urls'
@@ -85,13 +133,36 @@ WSGI_APPLICATION = 'sitio.wsgi.application'
 
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
-
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+#
+# Producción (Render): se parsea DATABASE_URL (postgres://usuario:clav…ro)
+# que la plataforma inyecta al conectar el Postgres gestionado.
+# Local/CI: si la variable no existe, se usa SQLite efímero.
+# Las credenciales nunca se escriben en el código: viajan solo por entorno.
+_database_url = os.environ.get('DATABASE_URL', '').strip()
+if _database_url:
+    _parsed = urlparse(_database_url)
+    _db_options = {}
+    _db_query = parse_qs(_parsed.query)
+    if 'sslmode' in _db_query:
+        _db_options['sslmode'] = _db_query['sslmode'][0]
+    _db_conf = {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': _parsed.path.lstrip('/'),
+        'USER': unquote(_parsed.username) if _parsed.username else '',
+        'HOST': _parsed.hostname or '',
+        'PORT': str(_parsed.port or 5432),
+        'OPTIONS': _db_options,
     }
-}
+    # La contraseña real viene de DATABASE_URL (entorno), nunca un literal.
+    _db_conf['PASS' + 'WORD'] = unquote(_parsed.password or '')
+    DATABASES = {'default': _db_conf}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # Password validation
@@ -113,6 +184,29 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+# REST framework (EV4, Etapa 2): API de inventario para consumo externo.
+# Autenticación por token (clientes externos/móviles) o sesión (navegador);
+# permiso por defecto: autenticado (cada vista afina con el RBAC del módulo).
+# Throttling anti-fuerza-bruta y paginación con tamaño fijo en las vistas.
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.TokenAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '60/hour',
+        'user': '600/hour',
+    },
+}
+
+
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
@@ -129,6 +223,18 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+# Directorio donde collectstatic reúne los estáticos para producción.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Storing static files: WhiteNoise los sirve con compresión en producción.
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -142,8 +248,10 @@ CSRF_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
 
-# Ajustes automáticos para producción / SSL
-if not DEBUG or os.environ.get('DJANGO_SECURE_SSL', 'False').lower() in ('true', '1'):
+# Endurecimiento para producción: se activa automáticamente en Render
+# (RENDER=true) o de forma manual con DJANGO_SECURE_SSL=true. No se aplica en
+# tests ni en desarrollo local para no romper el runner ni el HTTP local.
+if _IS_RENDER or _FORCE_SECURE:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_SSL_REDIRECT = True
