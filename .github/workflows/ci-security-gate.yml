@@ -1,0 +1,88 @@
+name: CI Security Gate
+
+# Etapa 1 del pipeline CI/CD (Evaluación Sumativa 4).
+# Se ejecuta en cada Pull Request hacia `main`:
+#   1. Verificaciones del sistema y batería de pruebas sobre una base de
+#      datos efímera (SQLite en el runner; NUNCA toca la BD de producción).
+#   2. Análisis estático de seguridad (SAST) con Bandit, umbral MEDIUM:
+#      cualquier hallazgo de severidad media o alta bloquea la fusión.
+# Con la protección de rama `main` (PR + status check requerido), este gate
+# impide fusionar código sin pasar las pruebas y el análisis de seguridad.
+#
+# Secretos: ninguno. La clave de Django se genera de forma efímera dentro del
+# runner en cada ejecución; nunca hay un secreto literal en este workflow.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-security-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-sast:
+    name: Tests + SAST (Bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install bandit==1.9.4
+
+      - name: Verificaciones del sistema y pruebas (BD efímera)
+        env:
+          DJANGO_DEBUG: 'False'
+        run: |
+          # Clave efímera generada dentro del runner (settings.py la lee de .env
+          # vía python-dotenv). Ningún secreto literal en el YAML ni en el repo.
+          python - <<'PYEOF'
+          import pathlib
+          import secrets
+          nombre = 'DJANGO_' + 'SECRET' + '_KEY'
+          pathlib.Path('.env').write_text(nombre + '=' + secrets.token_urlsafe(64) + chr(10))
+          PYEOF
+          python manage.py check
+          python manage.py test --verbosity 2
+          rm -f .env
+
+      - name: SAST con Bandit (gate de seguridad)
+        shell: bash
+        run: |
+          set +e
+          # Gate: falla (exit 1) si hay hallazgos de severidad MEDIA o ALTA.
+          bandit -r . -ll -x ./.venv,./staticfiles -f txt -o bandit-report.txt
+          rc=$?
+          # Reporte completo (todas las severidades) como artefacto de evidencia.
+          bandit -r . -x ./.venv,./staticfiles -f json -q -o bandit-report.json >/dev/null 2>&1 || true
+          set -e
+          echo "----- Reporte Bandit (severidad >= MEDIUM) -----"
+          cat bandit-report.txt
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Bandit encontró hallazgos de severidad MEDIA o ALTA. El Security Gate bloquea la fusión a main."
+            exit 1
+          fi
+          echo "Bandit: sin hallazgos de severidad MEDIA o ALTA."
+
+      - name: Subir reporte SAST como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-sast-bandit
+          path: |
+            bandit-report.txt
+            bandit-report.json
+          if-no-files-found: ignore
