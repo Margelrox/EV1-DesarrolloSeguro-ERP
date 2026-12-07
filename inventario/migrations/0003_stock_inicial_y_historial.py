@@ -16,21 +16,61 @@ def initialize_stock(apps, schema_editor):
 
 
 def protect_history(apps, schema_editor):
-    if schema_editor.connection.vendor != 'sqlite':
-        raise ValueError('Esta protección de historial requiere SQLite. Implementa los triggers del motor de destino antes de migrar.')
-    for model in ('auditentry', 'movement'):
-        for operation in ('UPDATE', 'DELETE'):
-            schema_editor.execute(
-                f'CREATE TRIGGER inventario_{model}_no_{operation.lower()} '
-                f'BEFORE {operation} ON inventario_{model} '
-                "BEGIN SELECT RAISE(ABORT, 'El historial de inventario no se puede modificar ni borrar'); END;"
-            )
+    """Bloquea UPDATE/DELETE sobre el historial de inventario.
+
+    SQLite: triggers BEFORE con RAISE(ABORT). PostgreSQL (deploy EV4 en
+    Render): función plpgsql que lanza excepción más triggers BEFORE FOR
+    EACH ROW con los mismos nombres. La protección de integridad no
+    depende del motor: ambas rutas bloquean la misma operación con el
+    mismo mensaje.
+    """
+    vendor = schema_editor.connection.vendor
+    if vendor == 'sqlite':
+        for model in ('auditentry', 'movement'):
+            for operation in ('UPDATE', 'DELETE'):
+                schema_editor.execute(
+                    f'CREATE TRIGGER inventario_{model}_no_{operation.lower()} '
+                    f'BEFORE {operation} ON inventario_{model} '
+                    "BEGIN SELECT RAISE(ABORT, 'El historial de inventario no se puede modificar ni borrar'); END;"
+                )
+    elif vendor == 'postgresql':
+        schema_editor.execute(
+            'CREATE OR REPLACE FUNCTION inventario_history_immutable() '
+            'RETURNS trigger AS $func$ '
+            'BEGIN '
+            "RAISE EXCEPTION 'El historial de inventario no se puede modificar ni borrar'; "
+            'RETURN NULL; '
+            'END; '
+            '$func$ LANGUAGE plpgsql'
+        )
+        for model in ('auditentry', 'movement'):
+            for operation in ('update', 'delete'):
+                schema_editor.execute(
+                    f'CREATE TRIGGER inventario_{model}_no_{operation} '
+                    f'BEFORE {operation.upper()} ON inventario_{model} '
+                    'FOR EACH ROW EXECUTE FUNCTION inventario_history_immutable()'
+                )
+    else:
+        raise ValueError(
+            f'La protección de historial no tiene implementación para el '
+            f'motor {vendor!r}. Agrega los triggers equivalentes antes de '
+            'migrar (ver protect_history).'
+        )
 
 
 def unprotect_history(apps, schema_editor):
-    for model in ('auditentry', 'movement'):
-        for operation in ('update', 'delete'):
-            schema_editor.execute(f'DROP TRIGGER IF EXISTS inventario_{model}_no_{operation}')
+    vendor = schema_editor.connection.vendor
+    if vendor == 'sqlite':
+        for model in ('auditentry', 'movement'):
+            for operation in ('update', 'delete'):
+                schema_editor.execute(f'DROP TRIGGER IF EXISTS inventario_{model}_no_{operation}')
+    elif vendor == 'postgresql':
+        for model in ('auditentry', 'movement'):
+            for operation in ('update', 'delete'):
+                schema_editor.execute(
+                    f'DROP TRIGGER IF EXISTS inventario_{model}_no_{operation} ON inventario_{model}'
+                )
+        schema_editor.execute('DROP FUNCTION IF EXISTS inventario_history_immutable()')
 
 
 class Migration(migrations.Migration):
