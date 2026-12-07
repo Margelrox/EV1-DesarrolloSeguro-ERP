@@ -220,11 +220,14 @@ class InventoryFunctionalityTests(TestCase):
                 with self.subTest(model=model, action=action):
                     with self.assertRaises(DatabaseError), transaction.atomic():
                         with connection.cursor() as cursor:
+# Justificación de la exclusión B608 en los execute de abajo: el nombre de
+# tabla es model._meta.db_table (constante de los metadatos del modelo, no
+# entrada externa) y obj.pk viaja parametrizado con el marcador de posición.
                             table = model._meta.db_table
                             if action == 'update':
-                                cursor.execute(f'UPDATE {table} SET id = id WHERE id = %s', [obj.pk])
+                                cursor.execute(f'UPDATE {table} SET id = id WHERE id = %s', [obj.pk])  # nosec B608
                             else:
-                                cursor.execute(f'DELETE FROM {table} WHERE id = %s', [obj.pk])
+                                cursor.execute(f'DELETE FROM {table} WHERE id = %s', [obj.pk])  # nosec B608
             self.assertEqual(model.objects.count(), 1)
 
     def test_stock_anterior_se_preserva_en_bodega_inicial(self):
