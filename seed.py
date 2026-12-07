@@ -3,10 +3,10 @@
 
 Crea los cuatro roles que define la aplicación (ver
 ``users/management/commands/preparar_rbac.py``) y una cuenta de acceso por rol
-con la contraseña indicada (por defecto ``123456``).
+con la contraseña definida en ``SEED_PASSWORD`` (obligatoria, sin valor por defecto).
 
 Uso:
-    python3 seed.py                 # roles + usuarios con clave 123456
+    python3 seed.py                 # roles + usuarios demo
     python3 seed.py --solo-roles    # crea/actualiza únicamente los roles
     SEED_PASSWORD=otra clave python3 seed.py
 
@@ -28,9 +28,9 @@ django.setup()
 
 from django.db import transaction  # noqa: E402
 
+from django.conf import settings as django_settings  # noqa: E402
 from users.models import Role, User, UserRole  # noqa: E402
 
-DEFAULT_PASSWORD = "123456"
 
 # Permisos por rol tal como los establece la aplicación.
 # Campos de módulo: 0 = No access, 1 = View only, 2 = Create and modify.
@@ -115,7 +115,7 @@ def main():
     if not Role._meta.db_table:  # pragma: no cover - salvaguarda
         raise SystemExit("El modelo Role no está disponible.")
 
-    password = os.environ.get("SEED_PASSWORD", DEFAULT_PASSWORD)
+    password = os.environ.get("SEED_PASSWORD", "").strip()
     solo_roles = "--solo-roles" in sys.argv[1:]
 
     print("Sembrando roles de la aplicación...")
@@ -126,6 +126,21 @@ def main():
             print(f"\nRoles: {r_created} creados, {r_updated} actualizados.")
             return
 
+        if not password:
+            raise SystemExit(
+                "SEED_PASSWORD es obligatoria para sembrar usuarios: no hay\n"
+                "contraseña por defecto. Defínala en el entorno o en .env. Use\n"
+                "una contraseña de desarrollo; no la imprima ni la comparta en\n"
+                "capturas, informes ni repositorios."
+            )
+
+        if not django_settings.DEBUG:
+            print(
+                "AVISO: DEBUG desactivado (¿producción?). Los usuarios demo\n"
+                "quedan publicados como pistas en el login; use el seed solo\n"
+                "en desarrollo local."
+            )
+
         print(f"\nSembrando usuarios (contraseña: {'*' * len(password)})...")
         u_created, u_updated = seed_users(password)
 
@@ -134,7 +149,7 @@ def main():
         f"Usuarios: {u_created} creados, {u_updated} actualizados."
     )
     print("Cuentas disponibles: " + ", ".join(USERS))
-    print(f"Contraseña de todas las cuentas: {password}")
+    print("Contraseña: la definida en SEED_PASSWORD (no se muestra por seguridad).")
 
 
 if __name__ == "__main__":
