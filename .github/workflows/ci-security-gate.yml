@@ -55,6 +55,7 @@ jobs:
           nombre = 'DJANGO_' + 'SECRET' + '_KEY'
           pathlib.Path('.env').write_text(nombre + '=' + secrets.token_urlsafe(64) + chr(10))
           PYEOF
+          python manage.py collectstatic --noinput --verbosity 0
           python manage.py check
           python manage.py test --verbosity 2
           rm -f .env

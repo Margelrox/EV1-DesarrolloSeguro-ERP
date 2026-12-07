@@ -15,7 +15,7 @@ cada etapa, la gestión de secretos y el procedimiento completo de un ciclo.
 │ ci-security-gate.yml     │        │ deploy-cloud.yml          │
 │  1. checkout + Python    │        │  1. checkout              │
 │  2. dependencias         │        │  2. ping al deploy hook   │
-│  3. check + 49 tests     │        │     de Render (secret)    │
+│  3. check + tests        │        │     de Render (secret)    │
 │     (BD efímera SQLite)  │        │  3. espera estado deploy  │
 │  4. Bandit SAST >= MEDIUM│        │  4. URL pública del sitio │
 │  5. artefacto de reporte │        └─────────────┬─────────────┘
@@ -69,11 +69,13 @@ Se dispara en `push` a `main` (solo código ya fusionado con gate verde).
 
 1. Valida que el secret `RENDER_DEPLOY_HOOK_URL` esté configurado (si falta,
    falla con mensaje claro — nunca se inventa un valor).
-2. Llama al deploy hook de Render (POST). Render vuelve a construir y desplegar
-   el web service (build `pip install -r requirements.txt`, arranque
-   `gunicorn sitio.wsgi:application`, post-deploy `python manage.py migrate`).
-3. Sondea el estado del deploy hasta `live` (con timeout) y verifica la URL
-   pública del sitio.
+2. Llama al deploy hook de Render (POST) y valida la respuesta HTTP: si no es
+   2xx, el job falla con `::error::`. Render vuelve a construir y desplegar el
+   web service (build `pip install -r requirements.txt && python manage.py collectstatic
+   --noinput`, arranque `gunicorn sitio.wsgi:application`, post-deploy
+   `python manage.py migrate`).
+3. La verificación del resultado se hace en el dashboard de Render (estado del
+   deploy y logs de build) y probando la URL pública del sitio.
 
 El deploy hook nativo de Render queda **desactivado** en el dashboard: el único
 disparador de despliegues es el pipeline (trazabilidad completa en Actions).
