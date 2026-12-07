@@ -6,3 +6,8 @@ db.sqlite3
 .reasonix/
 .inventario/managament
 informeciberseguridad.*
+
+# EV4: secretos y artefactos generados — nunca se suben al repositorio
+.env
+!.env.example
+staticfiles/
