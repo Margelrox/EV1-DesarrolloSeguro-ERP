@@ -1,10 +1,8 @@
 name: CD Deploy Cloud (Render)
 
 # Etapa 2 del pipeline CI/CD (Evaluación Sumativa 4): despliegue continuo.
-# Se ejecuta ÚNICAMENTE en push a `main`. Gracias a la protección de rama
-# (PR obligatorio + status check "Tests + SAST (Bandit)" requerido), un push
-# a main solo puede existir después de que un PR aprobado superó el Security
-# Gate. Por lo tanto, el despliegue nunca ocurre sin revisión ni análisis.
+# Se ejecuta cuando se integra un cambio en main. La protección de rama
+# debe exigir un PR y el check "Tests + SAST (Bandit)" antes de fusionar.
 #
 # El workflow no contiene secretos: la URL del deploy hook vive en GitHub
 # Secrets (Settings -> Secrets and variables -> Actions):
@@ -17,10 +15,6 @@ name: CD Deploy Cloud (Render)
 on:
   push:
     branches: [main]
-  # Disparo manual (Actions → Run workflow): permite probar el hook + el
-  # secret RENDER_DEPLOY_HOOK_URL sin esperar un push a main, y redeploy
-  # bajo demanda. No contiene secretos: la URL vive en GitHub Secrets.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,11 +36,12 @@ jobs:
             echo "::error::Falta el secret RENDER_DEPLOY_HOOK_URL en GitHub (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
-          http_code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "$RENDER_DEPLOY_HOOK_URL")
+          http_code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -X POST --url-query "ref=$GITHUB_SHA" "$RENDER_DEPLOY_HOOK_URL")
           echo "El deploy hook respondió HTTP $http_code"
           case "$http_code" in
             2*)
-              echo "Despliegue iniciado en Render. Verifique el dashboard del servicio y la URL pública."
+              echo "Despliegue iniciado en Render para el commit $GITHUB_SHA."
               ;;
             *)
               echo "::error::El deploy hook falló (HTTP $http_code). Revise el dashboard de Render."
